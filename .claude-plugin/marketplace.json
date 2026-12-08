@@ -1,0 +1,11 @@
+{
+  "name": "semo-desk",
+  "owner": { "name": "gongpal222" },
+  "plugins": [
+    {
+      "name": "semo-desk",
+      "source": "./",
+      "description": "입력창 위 작업대 서랍: 일감(Jira·GitHub 이슈), 내 대화로 만드는 빠른 말, 플랜 사용량·PC 자원, 보호 가지 push 확인"
+    }
+  ]
+}
