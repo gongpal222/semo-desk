@@ -784,10 +784,13 @@ export const register: Register = on => {
 
   // 설정 도구의 실제 일
   // 이름은 이 모드가 방금 등록한 도구라 엔진이 만든 형식 목록에 아직 없을 수 있다 — 형식 검사만 넘긴다(as never).
+  // ★ 등록한 도구의 result 는 글(string)·글 묶음(배열)만 받는다 — 객체를 주면 엔진이 "output shape" 오류로 막는다
+  //   (12-08 실제 세션에서 확인). 그래서 JSON 을 글로 바꿔 result 에 넣는다.
+  // 실패는 { deny } 로 돌려준다 — 그래야 모델이 오류 결과로 읽는다(isError 꼴은 엔진만 만든다).
   on('tool.run', { tool: 'mcp__semo-desk__desk_config_get' as never }, async () => {
     const text = JSON.stringify(cfg, null, 2)
-    return { result: cfg, content: [{ type: 'text' as const, text }] }
-  }).catch(() => ({ isError: true as const, result: null, text: '설정을 읽지 못했어요.' }))
+    return { result: text, content: [{ type: 'text' as const, text }] }
+  }).catch(() => ({ deny: '설정을 읽지 못했어요.' }))
   on('tool.run', { tool: 'mcp__semo-desk__desk_config_set' as never }, async ($, e: unknown) => {
     const input = (e as unknown as { input?: unknown }).input ?? e
     const patch = isObj(input) ? input : {}
@@ -815,8 +818,8 @@ export const register: Register = on => {
       errors.length > 0 ? `저장했지만 뺀 것이 있어요:\n- ${errors.join('\n- ')}` : '저장했어요. 서랍에 바로 보여요.',
       JSON.stringify(next, null, 2),
     ].join('\n\n')
-    return { result: { config: next, errors }, content: [{ type: 'text' as const, text }] }
-  }).catch((_$, _e, next) => ({ isError: true as const, result: null, text: `설정을 저장하지 못했어요: ${next.error instanceof Error ? next.error.message : String(next.error)}` }))
+    return { result: text, content: [{ type: 'text' as const, text }] }
+  }).catch((_$, _e, next) => ({ deny: `설정을 저장하지 못했어요: ${next.error instanceof Error ? next.error.message : String(next.error)}` }))
 
   on('command.run', { command: 'semo' }, async $ => {
     if (isOff) return { text: '이 폴더에서는 작업대가 꺼져 있어요(설정 offPaths).' }

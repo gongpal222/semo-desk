@@ -325,9 +325,12 @@ test('설정 도구: 저장하면 서랍 설정이 바뀌고, 틀린 칸은 까�
     guard: { protectedBranches: ['release'] },
     tasks: { source: 'jira', lists: [{ label: 'x', query: 'y' }] },
   } as never)
+  // 등록한 도구의 result 는 글이어야 엔진이 받는다(객체면 실제 세션에서 output shape 오류)
+  expect(typeof (r as { result?: unknown }).result).toBe('string')
   const text = JSON.stringify(r)
   expect(text).toMatch(/site/)
   expect(text).toMatch(/release/)
   const got = await $.tool.call({ tool: 'mcp__semo-desk__desk_config_get' } as never)
+  expect(typeof (got as { result?: unknown }).result).toBe('string')
   expect(JSON.stringify(got)).toMatch(/다음 해줘/)
 })
