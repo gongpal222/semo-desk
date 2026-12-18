@@ -5,8 +5,7 @@
 //  2. 상태 줄: 지금 작업 폴더와 가지(설정하면 하위 폴더 가지도).
 //  3. 값 모으기: 일감(Jira 또는 GitHub 이슈, 5분마다)·현황판 표 파일(30초마다)·플랜 사용량과 컴퓨터 자원(30초마다,
 //     자원 읽기 스크립트는 disk-band, 윈도우만).
-//     토큰: 응답마다 모델별 토큰을 더하고(turn.step), 대화창·예상 비용·캐시는 답이 끝날 때와 토큰 칸을 열 때 읽는다.
-//  4. 입력창 위 서랍: 접으면 한 줄([▲] 목록 숫자 + 토큰·리소스), 펼치면 목록 → 줄 누르면 상세와 'Claude에게' 단추.
+//  4. 입력창 위 서랍: 접으면 한 줄([▲] 목록 숫자 + 리소스), 펼치면 목록 → 줄 누르면 상세와 'Claude에게' 단추.
 //     맨 아래는 빠른 말 단추. 단추는 모두 입력창에 글만 채운다(보내기는 사람이).
 //  5. 설정: 설치한 사람마다 다르다 — 모드 저장소($.store)에 두고, Claude 가 부르는 설정 도구(desk_config_get/set)로 고친다.
 //     처음 깔면 일감·현황판·빠른 말이 비어 있고, 서랍의 [내 대화로 빠른 말 만들기]·[설정] 단추가 Claude 에게 설정을 맡긴다
@@ -17,7 +16,7 @@
 import { atom, read, update } from 'claude-code'
 import type { BoxProps, Color, EngineInterface, Register, RenderChildren } from 'claude-code'
 
-import type { Board, DeskConfig, Meters, TaskDetail, TaskItem, Tasks, TokenCounts, TokenTally, TokenView } from '../types'
+import type { Board, DeskConfig, Meters, TaskDetail, TaskItem, Tasks } from '../types'
 
 /** Jira 한 번에 받는 건수 — 크면 MCP 응답이 길이 상한을 넘어 JSON 대신 "Error: …" 글이 온다(담당자 칸까지 받아 한 건 3천 자쯤) */
 const JIRA_PAGE = 6
@@ -55,9 +54,6 @@ const selected = atom({ plugin: 'semo-desk', key: 'selected' } as const, null, {
 const detail = atom({ plugin: 'semo-desk', key: 'detail' } as const, null, { shape: 'detail-2' })
 /** 계기판: 플랜 사용량·컴퓨터 자원(30초마다, 답이 끝날 때마다) */
 const meters = atom({ plugin: 'semo-desk', key: 'meters' } as const, null, { shape: 'meters-2' })
-/** 토큰: 응답마다 더한 모델별 토큰(세션 동안) · 대화창·비용·캐시(답이 끝날 때·토큰 칸을 열 때) */
-const tally = atom({ plugin: 'semo-desk', key: 'tally' } as const, null, { shape: 'tally-1' })
-const tokenView = atom({ plugin: 'semo-desk', key: 'tokenView' } as const, null, { shape: 'tview-1' })
 /** 서랍: 빠른 말 갈래(탭) · 펼쳤는지 · 펼친 구역(p·r 목록 / s 현황판 / m 리소스) · [모두 보기] 한 구역 */
 const bandTab = atom({ plugin: 'semo-desk', key: 'bandTab' } as const, '', { shape: 'tab-2' })
 const bandOpen = atom({ plugin: 'semo-desk', key: 'bandOpen' } as const, false, { shape: 'open-2' })
@@ -562,13 +558,11 @@ export function dueLabel(due: string, now: number, offsetMs = localOffset(now)):
   return { text, tone: null }
 }
 
-/** 서랍 구역 — 일감 목록 둘(p·r)·현황판(s)·리소스(m)·토큰(t) */
-type Section = 'p' | 'r' | 's' | 'm' | 't'
+/** 서랍 구역 — 일감 목록 둘(p·r)·현황판(s)·리소스(m) */
+type Section = 'p' | 'r' | 's' | 'm'
 function isSection(v: unknown): v is Section {
-  return v === 'p' || v === 'r' || v === 's' || v === 'm' || v === 't'
+  return v === 'p' || v === 'r' || v === 's' || v === 'm'
 }
-/** 늘 있는 구역(설정과 상관없이 보이는 단추) */
-const isFixedSection = (k: Section) => k === 'm' || k === 't'
 const LIST_TONE: Record<'p' | 'r', Tone> = { p: 'claude', r: 'suggestion' }
 
 /** 마감 정렬: 마감 지남·3일 안을 맨 위(마감 이른 순), 나머지는 받은 순서 그대로 */
@@ -666,103 +660,6 @@ async function refreshMeters($: EngineInterface): Promise<void> {
   const res = await readResources($)
   const readAt = await $.clock.now()
   await update($, meters, () => ({ limits, ...res, readAt }))
-}
-
-// ───────────────────────── 5-1. 토큰 사용량 ─────────────────────────
-
-const ZERO: TokenCounts = { requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
-
-/** 응답 하나의 토큰(API 가 알려 준 꼴) */
-type StepUsage = {
-  model: string
-  input_tokens: number
-  output_tokens: number
-  cache_read_input_tokens: number
-  cache_creation_input_tokens: number
-}
-
-const plus = (c: TokenCounts, u: StepUsage): TokenCounts => ({
-  requests: c.requests + 1,
-  input: c.input + u.input_tokens,
-  output: c.output + u.output_tokens,
-  cacheRead: c.cacheRead + u.cache_read_input_tokens,
-  cacheWrite: c.cacheWrite + u.cache_creation_input_tokens,
-})
-
-/**
- * 응답 하나를 합계에 더한다. 세션 id 가 바뀌었으면(/clear·다른 세션 이어 받기) 처음부터 센다.
- * isSub = 하위 에이전트의 응답(본 대화와 따로 센다).
- */
-export function addUsage(prev: TokenTally | null, sessionId: string, now: number, u: StepUsage, isSub: boolean): TokenTally {
-  const base: TokenTally = prev && prev.sessionId === sessionId
-    ? prev
-    : { sessionId, since: now, models: [], main: ZERO, sub: ZERO }
-  const has = base.models.some(m => m.model === u.model)
-  const models = has
-    ? base.models.map(m => (m.model === u.model ? { model: m.model, ...plus(m, u) } : m))
-    : [...base.models, { model: u.model, ...plus(ZERO, u) }]
-  return {
-    ...base,
-    models,
-    main: isSub ? base.main : plus(base.main, u),
-    sub: isSub ? plus(base.sub, u) : base.sub,
-  }
-}
-
-/** 토큰 수를 짧게: 9,876 · 1.2만 · 3.4억 */
-export function fmtTokens(n: number): string {
-  if (n >= 100_000_000) return `${(Math.round(n / 10_000_000) / 10).toLocaleString('en-US')}억`
-  if (n >= 10_000) {
-    const man = n / 10_000
-    return `${(man >= 100 ? Math.round(man) : Math.round(man * 10) / 10).toLocaleString('en-US')}만`
-  }
-  return n.toLocaleString('en-US')
-}
-
-/** 모델 id → 짧은 이름('claude-opus-5-5' → 'Opus 5.5'). 모르는 꼴은 그대로 */
-export function modelLabel(id: string): string {
-  const m = /claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?:-|$|\[)/i.exec(id)
-  if (!m) return id
-  const name = m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1).toLowerCase()
-  return m[3] ? `${name} ${m[2]}.${m[3]}` : `${name} ${m[2]}`
-}
-
-/** /context 항목 id → 화면 이름(모르는 항목은 엔진이 준 이름 그대로) */
-const CATEGORY_NAME: Record<string, string> = {
-  system_prompt: '시스템 프롬프트',
-  system_tools: '기본 도구',
-  mcp_tools: 'MCP 도구',
-  mcp_instructions: 'MCP 안내',
-  custom_agents: '에이전트',
-  memory_files: '메모리·CLAUDE.md',
-  skills: '스킬',
-  messages: '대화 내용',
-}
-
-/**
- * 대화창 채움·항목별 크기·예상 비용·캐시를 읽는다. 항목별 크기는 'summary'(이 컴퓨터에서 추정,
- * API 요청 없음)로만 — 'full' 은 도구·메모리마다 요청을 보내므로 쓰지 않는다.
- */
-async function refreshTokens($: EngineInterface): Promise<void> {
-  const u = await $.session.usage({ breakdown: 'summary' }).catch(() => null)
-  if (!u) return
-  const categories = (u.context.breakdown?.categories ?? [])
-    .filter(c => c.kind === 'used' && c.tokens > 0)
-    .sort((a, b) => b.tokens - a.tokens)
-    .slice(0, 6)
-    .map(c => ({ name: (c.id && CATEGORY_NAME[c.id]) || c.name, tokens: c.tokens }))
-  const readAt = await $.clock.now()
-  const cache = u.promptCache
-  await update($, tokenView, () => ({
-    tokens: u.context.tokens ?? null,
-    window: u.context.window,
-    percent: u.context.percent ?? null,
-    categories,
-    costUsd: u.cost ? u.cost.usd : null,
-    hasUnknownPrice: !!u.cost?.hasUnknownPrice,
-    cacheExpiresAt: cache?.isWarm && cache.expiresAt !== undefined ? cache.expiresAt : null,
-    readAt,
-  }))
 }
 
 /** 초기화 시각 → '15:00' (5시간) 또는 '12/12 15:00' (그 밖). offsetMs = 시간대(기본 이 컴퓨터) */
@@ -955,29 +852,9 @@ export const register: Register = on => {
   // 답이 끝날 때마다 플랜 사용량을 다시 읽는다(한도는 Claude 응답이 알려 준다).
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    if (!isOff) {
-      void refreshMeters($)
-      void refreshTokens($)
-    }
+    if (!isOff) void refreshMeters($)
     return done
   }).catch(($, e, next) => next(e))
-
-  // 응답(요청 한 번)마다 모델별 토큰을 더한다 — 본 대화와 하위 에이전트를 나눠 센다. 지켜보기만 한다.
-  // turn.step 은 흘려 받는 이벤트 — 조각은 그대로 넘기고(yield*), 끝난 뒤 결과의 usage 만 읽는다.
-  on('turn.step', async function* ($, e, next) {
-    const r = yield* next(e)
-    if (!isOff && r?.usage) {
-      const u = r.usage
-      try {
-        const sessionId = await $.session.id()
-        const now = await $.clock.now()
-        await update($, tally, prev => addUsage(prev, sessionId, now, u, !!e.agentId))
-      } catch {
-        // 세기만 하는 훅 — 실패해도 응답은 그대로
-      }
-    }
-    return r
-  })
 
   // 현황판을 Edit/Write 로 고치면 바로 다시 읽는다.
   on('tool.call', { tool: /^(Edit|Write)$/ }, async ($, e, next) => {
@@ -1005,10 +882,6 @@ export const register: Register = on => {
     const savedSection = await read($, drawerTab)
     const all = await read($, showAll)
     const quickTab = await read($, bandTab)
-    const tokView = await read($, tokenView)
-    const tokTally = await read($, tally)
-    // 세션 id 를 못 읽어도 서랍은 그린다('' = 모름 → 센 값을 그대로 보인다)
-    const sessionNow = await $.session.id().catch(() => '')
     const now = await $.clock.now()
 
     // 구분 단추: 설정한 목록(1~2개) + 현황판
@@ -1025,9 +898,9 @@ export const register: Register = on => {
       r: listDefs[1]?.sortByDue ? sortByDue(items.filter(i => i.list === 'r'), now) : items.filter(i => i.list === 'r'),
     }
     const fallback: Section = segs[0]?.key ?? 'm'
-    const section: Section = isSection(savedSection) && (isFixedSection(savedSection) || segs.some(s => s.key === savedSection)) ? savedSection : fallback
+    const section: Section = isSection(savedSection) && (savedSection === 'm' || segs.some(s => s.key === savedSection)) ? savedSection : fallback
     const counts: Record<'p' | 'r' | 's', number> = { p: lists.p.length, r: lists.r.length, s: rows.length }
-    const segLabel = (k: Section) => (k === 'm' ? '리소스' : k === 't' ? '토큰' : segs.find(s => s.key === k)?.label ?? '목록')
+    const segLabel = (k: Section) => (k === 'm' ? '리소스' : segs.find(s => s.key === k)?.label ?? '목록')
     const sourceName = conf.tasks?.source === 'github' ? 'GitHub' : 'Jira'
 
     // ── 누름 처리(그리는 동안에는 쓰지 않는다 — 모두 단추 안에서만 쓴다)
@@ -1038,7 +911,6 @@ export const register: Register = on => {
     // 반응 빠르게: 값이 실제로 바뀌는 것만, 차례로 기다리지 않고 한꺼번에 쓴다.
     const openSection = (k: Section) => {
       const writes: Promise<unknown>[] = []
-      if (k === 't') writes.push(refreshTokens($))
       if (sel) writes.push(update($, selected, () => null))
       // 열린 채 같은 구역을 다시 누르면 접는다(상세를 보던 중이면 목록으로만 돌아간다)
       if (isOpen && section === k && !sel) writes.push(update($, bandOpen, () => false))
@@ -1135,7 +1007,6 @@ export const register: Register = on => {
       ...(memPct != null ? [{ name: '메모리', pct: memPct }] : []),
     ]
     const isResOn = isOpen && section === 'm'
-    const isTokOn = isOpen && section === 't'
     const top = (
       <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
         <Box flexDirection="row" alignItems="center" gap="sm" flexShrink={0}>
@@ -1149,12 +1020,6 @@ export const register: Register = on => {
           )}
         </Box>
         <Box key="res-box" flexDirection="row" overflow="hidden" {...framed({ inset: true })}>
-          <Box key="tok-label" {...cell} backgroundColor={isTokOn ? tint('soft') : undefined}>
-            <Button key="sec-t" label="토큰" plain onPress={() => openSection('t')}>
-              <Text bold={isTokOn} color={isTokOn ? 'claude' : 'inactive'}>토큰</Text>
-            </Button>
-          </Box>
-          {divider('div-tok')}
           <Box key="res-label" {...cell} backgroundColor={isResOn ? tint('soft') : undefined}>
             <Button key="sec-m" label="리소스" plain onPress={() => openSection('m')}>
               <Text bold={isResOn} color={isResOn ? 'claude' : 'inactive'}>리소스</Text>
@@ -1367,80 +1232,7 @@ export const register: Register = on => {
       )
     }
 
-    /** 토큰 칸: 대화창 채움·항목별 · 모델별 토큰 표 · 본 대화/하위 에이전트 · 예상 비용·캐시 */
-    const tokenBody = () => {
-      const tv = tokView
-      const tl = tokTally
-      const live = tl && (sessionNow === '' || tl.sessionId === sessionNow) ? tl : null
-      const lines: RenderChildren[] = []
-      if (tv?.tokens != null) {
-        lines.push(bar('ctx', '대화창', tv.tokens, tv.window, `${fmtTokens(tv.tokens)} / ${fmtTokens(tv.window)} (${tv.percent ?? Math.round((tv.tokens / tv.window) * 100)}%)`))
-      } else {
-        lines.push(<Text key="ctx-none" size="caption" dimColor>대화창: 첫 응답이 오면 보여요.</Text>)
-      }
-      if (tv && tv.categories.length > 0) {
-        lines.push(
-          <Text key="ctx-cats" size="caption" dimColor>
-            {tv.categories.map(c => `${c.name} ${fmtTokens(c.tokens)}`).join('  ·  ')}
-          </Text>,
-        )
-      }
-      // 모델별 표 — 숫자 칸은 같은 폭으로 맞춘다
-      const COLS = ['입력', '출력', '캐시 읽기', '캐시 쓰기', '요청'] as const
-      const row = (key: string, name: string, c: TokenCounts, isHead = false, isTotal = false) => (
-        <Box key={`tok-row-${key}`} flexDirection="row" alignItems="center">
-          <Box width={11}><Text size="caption" bold={isTotal} dimColor={isHead}>{name}</Text></Box>
-          {[c.input, c.output, c.cacheRead, c.cacheWrite, c.requests].map((n, i) => (
-            <Box key={`tok-${key}-${i}`} width={9} justifyContent="flex-end">
-              <Text size="caption" tabular bold={isTotal} dimColor={isHead}>{isHead ? COLS[i] : i === 4 ? `${n}번` : fmtTokens(n)}</Text>
-            </Box>
-          ))}
-        </Box>
-      )
-      if (live && live.models.length > 0) {
-        const total = live.models.reduce<TokenCounts>((a, m) => ({
-          requests: a.requests + m.requests, input: a.input + m.input, output: a.output + m.output,
-          cacheRead: a.cacheRead + m.cacheRead, cacheWrite: a.cacheWrite + m.cacheWrite,
-        }), ZERO)
-        lines.push(
-          <Box key="tok-table" flexDirection="column">
-            {row('head', '모델', ZERO, true)}
-            {live.models.map(mo => row(mo.model, modelLabel(mo.model), mo))}
-            {live.models.length > 1 ? row('total', '합계', total, false, true) : null}
-          </Box>,
-        )
-        const sub = live.sub.requests > 0
-          ? `하위 에이전트 몫: 출력 ${fmtTokens(live.sub.output)} · 입력(캐시 포함) ${fmtTokens(live.sub.input + live.sub.cacheRead + live.sub.cacheWrite)} · ${live.sub.requests}번`
-          : '하위 에이전트: 아직 안 씀'
-        lines.push(<Text key="tok-sub" size="caption" dimColor>{sub}</Text>)
-      } else {
-        lines.push(<Text key="tok-empty" size="caption" dimColor>이 세션의 모델별 토큰: 작업대가 켜진 뒤 첫 응답부터 세요.</Text>)
-      }
-      const cacheLeft = tv?.cacheExpiresAt != null ? tv.cacheExpiresAt - now : 0
-      const facts = [
-        tv?.costUsd != null ? `예상 비용 $${tv.costUsd.toFixed(2)}${tv.hasUnknownPrice ? '(값 모르는 모델 섞임)' : ''} — 추정치, 구독 한도 안은 따로 청구되지 않아요` : null,
-        cacheLeft > 0 ? `캐시 ${Math.max(1, Math.round(cacheLeft / 60_000))}분 남음` : tv ? '캐시 식음' : null,
-      ].filter(Boolean).join('   ')
-      return (
-        <Box flexDirection="column" gap="xs">
-          {lines}
-          <Box flexDirection="row" justifyContent="space-between" alignItems="center">
-            <Text size="caption" dimColor>{facts}</Text>
-            <Button key="tok-refresh" plain dimColor onPress={() => refreshTokens($)}>
-              {tv ? `${ago(now, tv.readAt)} 읽음 ↻` : '↻'}
-            </Button>
-          </Box>
-          {live ? <Text size="caption" dimColor>{`세기 시작 ${ago(now, live.since)} — /clear 하면 처음부터`}</Text> : null}
-          {askRow([
-            chip('ask-tok-where', '토큰 많이 쓴 곳', '이 세션에서 토큰을 많이 쓴 곳이 어디인지 /context 기준으로 쉽게 알려 주고, 줄일 방법도 알려줘.', true),
-            chip('ask-tok-compact', '대화 줄이기', '/compact'),
-          ])}
-        </Box>
-      )
-    }
-
     const body = !isOpen ? null
-      : section === 't' ? tokenBody()
       : section === 'm' ? resourceBody()
       : sel?.kind === 'task' ? taskDetail(sel.key)
       : sel?.kind === 'board' ? boardDetail(sel.index)

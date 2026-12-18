@@ -76,49 +76,6 @@ export type Meters = {
   readAt: number
 }
 
-/** 토큰 수 네 가지(응답마다 API 가 알려 준 값) */
-export type TokenCounts = {
-  /** 응답 횟수 */
-  requests: number
-  /** 캐시를 거치지 않은 입력 */
-  input: number
-  output: number
-  /** 캐시에서 읽은 입력 */
-  cacheRead: number
-  /** 캐시에 새로 쓴 입력 */
-  cacheWrite: number
-}
-
-/** 이 세션에서 작업대가 응답마다 더해 온 토큰 — 세션 id 가 바뀌면(/clear 등) 처음부터 */
-export type TokenTally = {
-  sessionId: string
-  /** 세기 시작한 시각(ms) */
-  since: number
-  /** 모델별 합계(많이 쓴 순이 아니라 처음 쓴 순) */
-  models: ({ model: string } & TokenCounts)[]
-  /** 본 대화 몫 */
-  main: TokenCounts
-  /** 하위 에이전트 몫 */
-  sub: TokenCounts
-}
-
-/** 토큰 칸에 보일 대화창·비용·캐시 — 답이 끝날 때와 토큰 칸을 열 때 읽는다 */
-export type TokenView = {
-  /** 마지막 응답이 읽은 입력 토큰 — 첫 응답 전이면 null */
-  tokens: number | null
-  /** 모델의 대화창 크기 */
-  window: number
-  percent: number | null
-  /** 대화창을 차지한 항목(큰 순, 추정치) */
-  categories: { name: string; tokens: number }[]
-  /** 예상 비용(달러, 추정) — 기록이 없으면 null */
-  costUsd: number | null
-  hasUnknownPrice: boolean
-  /** 캐시가 살아 있으면 식는 시각(ms) — 아니면 null */
-  cacheExpiresAt: number | null
-  readAt: number
-}
-
 /** 일감 목록 하나(구분 단추 하나) */
 export type TaskList = {
   /** 구분 단추 이름(예: '진행 중') */
@@ -173,13 +130,11 @@ declare module 'claude-code' {
       selected: Shaped<Selected | null>
       detail: Shaped<TaskDetail | null>
       meters: Shaped<Meters | null>
-      tally: Shaped<TokenTally | null>
-      tokenView: Shaped<TokenView | null>
       /** 서랍 빠른 말에서 고른 갈래 key */
       bandTab: Shaped<string>
       /** 입력창 위 서랍을 펼쳤는지 */
       bandOpen: Shaped<boolean>
-      /** 펼친 구역: 'p' 첫째 목록 · 'r' 둘째 목록 · 's' 현황판 · 'm' 리소스 · 't' 토큰 */
+      /** 펼친 구역: 'p' 첫째 목록 · 'r' 둘째 목록 · 's' 현황판 · 'm' 리소스 */
       drawerTab: Shaped<string>
       /** [모두 보기]를 누른 구역(구역 → true) */
       showAll: Shaped<Record<string, boolean>>
