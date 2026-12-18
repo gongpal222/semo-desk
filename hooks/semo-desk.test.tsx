@@ -213,7 +213,7 @@ const SAMPLE = normalizeConfig({
   },
 }).config
 
-test('처음 깐 서랍: 모든 화면에서 [일감 연결]·[내 대화로 빠른 말 만들기]·[설정]이 보이고 Claude 에게 맡긴다', async ($, on) => {
+test('처음 깐 서랍: 모든 화면에서 [내 대화로 빠른 말 만들기]·[설정]이 보이고([일감 연결] 단추는 없음) Claude 에게 맡긴다', async ($, on) => {
   on('state.get', () => ({ value: { value: undefined, version: 0 } }))
   on('clock.now', () => ({ value: 0 }))
   let filled = ''
@@ -223,7 +223,7 @@ test('처음 깐 서랍: 모든 화면에서 [일감 연결]·[내 대화로 빠
   })
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect(await ui.find({ key: 'setup-tasks' })).toBeTruthy()
+    expect(await ui.find({ key: 'setup-tasks' })).toBeFalsy()
     expect(await ui.find({ key: 'setup-quick' })).toBeTruthy()
     expect(await ui.find({ key: 'setup-all' })).toBeTruthy()
     expect(await ui.find({ key: 'sec-p' })).toBeFalsy()
@@ -233,7 +233,8 @@ test('처음 깐 서랍: 모든 화면에서 [일감 연결]·[내 대화로 빠
   await ui.press({ key: 'setup-quick' })
   expect(filled).toMatch(/\.jsonl/)
   expect(filled).toMatch(/desk_config_set/)
-  await ui.press({ key: 'setup-tasks' })
+  await ui.press({ key: 'setup-all' })
+  expect(filled).toMatch(/desk_config_get/)
   expect(filled).toMatch(/Jira.*GitHub/)
   await ui.unmount()
 })

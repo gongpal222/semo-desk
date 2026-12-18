@@ -9,7 +9,8 @@
 //  4. 입력창 위 서랍: 접으면 한 줄([▲] 목록 숫자 + 토큰·리소스), 펼치면 목록 → 줄 누르면 상세와 'Claude에게' 단추.
 //     맨 아래는 빠른 말 단추. 단추는 모두 입력창에 글만 채운다(보내기는 사람이).
 //  5. 설정: 설치한 사람마다 다르다 — 모드 저장소($.store)에 두고, Claude 가 부르는 설정 도구(desk_config_get/set)로 고친다.
-//     처음 깔면 일감·현황판·빠른 말이 비어 있고, 서랍의 [일감 연결]·[내 대화로 빠른 말 만들기] 단추가 Claude 에게 설정을 맡긴다.
+//     처음 깔면 일감·현황판·빠른 말이 비어 있고, 서랍의 [내 대화로 빠른 말 만들기]·[설정] 단추가 Claude 에게 설정을 맡긴다
+//     (일감 연결도 [설정]이 묻는다 — 윗줄에 따로 단추를 두지 않는다).
 //
 // 모드는 DOM·Node 가 없는 따로 된 환경에서 돈다 — 파일·명령·MCP 는 모두 $ 로만 닿는다.
 
@@ -804,16 +805,13 @@ export const SETUP_QUICK_PROMPT = [
   '4) 표로 보여 주고 내가 고르거나 고친 뒤에 desk_config_set 도구로 quick 만 저장해줘.',
 ].join('\n')
 
-/** [일감 연결] — 일감 공급원과 목록 검색식을 함께 정한다 */
-export const SETUP_TASKS_PROMPT = [
-  '작업대(semo-desk) 서랍의 일감 칸을 연결해줘.',
-  '1) Jira(Atlassian 연결)와 GitHub 이슈(gh) 중 무엇을 쓸지 나에게 물어봐줘.',
-  '2) 구분 단추 1~2개(예: 진행 중·검토 중)에 넣을 검색식을 같이 정해줘 — Jira 는 JQL(사이트 주소도), GitHub 은 이슈 검색어(예: is:open assignee:@me label:doing).',
-  '3) 한 번 검색해 보고 결과 건수를 보여 준 뒤 desk_config_set 도구로 tasks 만 저장해줘.',
+/** [설정] — 지금 설정을 보여 주고 바꿀 것을 묻는다. 일감 칸이 비었으면 연결할지도 묻는다(따로 [일감 연결] 단추는 없앰) */
+export const SETUP_ALL_PROMPT = [
+  '작업대(semo-desk) 설정을 desk_config_get 으로 읽어서 쉽게 보여 주고, 바꿀 것이 있는지 물어봐줘.',
+  '일감 칸(tasks)이 비어 있으면 연결할지도 물어봐줘 — 연결한다면 Jira(Atlassian 연결)와 GitHub 이슈(gh) 중 고르고,',
+  '구분 단추 1~2개(예: 진행 중·검토 중)에 넣을 검색식(Jira 는 JQL과 사이트 주소, GitHub 은 이슈 검색어)을 같이 정한 뒤',
+  '한 번 검색해 결과 건수를 보여 주고 desk_config_set 으로 저장해줘.',
 ].join('\n')
-
-/** [설정] — 지금 설정을 보여 주고 바꿀 것을 묻는다 */
-export const SETUP_ALL_PROMPT = '작업대(semo-desk) 설정을 desk_config_get 으로 읽어서 쉽게 보여 주고, 바꿀 것이 있는지 물어봐줘.'
 
 /** 설정 도구 설명(모델이 읽는다) — 칸마다 뜻을 적어 둔다 */
 const CONFIG_HELP = [
@@ -1144,12 +1142,10 @@ export const register: Register = on => {
           <Button key="drawer-toggle" label={isOpen ? '접기' : '펼치기'} plain onPress={toggle}>
             <Text color="claude">{isOpen ? '▼' : '▲'}</Text>
           </Button>
-          {segs.length > 0 ? (
+          {segs.length > 0 && (
             <Box key="segs" flexDirection="row" overflow="hidden" {...framed({ inset: true })}>
               {segs.flatMap((x, i) => i === 0 ? [segment(x)] : [divider(`div-${x.key}`), segment(x)])}
             </Box>
-          ) : (
-            chip('setup-tasks', '일감 연결', SETUP_TASKS_PROMPT)
           )}
         </Box>
         <Box key="res-box" flexDirection="row" overflow="hidden" {...framed({ inset: true })}>

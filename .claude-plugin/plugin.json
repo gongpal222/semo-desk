@@ -1,6 +1,6 @@
 {
   "name": "semo-desk",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "입력창 위 작업대 서랍: 일감(Jira·GitHub 이슈), 내 대화로 만드는 빠른 말, 플랜 사용량·PC 자원, 보호 가지 push 확인",
   "types": "./types/index.d.ts",
   "license": "MIT"

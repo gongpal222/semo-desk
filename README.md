@@ -32,9 +32,8 @@ claude plugin install semo-desk --marketplace gongpal222/semo-desk
 
 설정은 사람마다 달라서 모드 저장소에 따로 두고, **Claude 에게 말로 고쳐요**. 모드가 설정 도구(`desk_config_get`·`desk_config_set`)를 Claude 에게 줘요.
 
-- 서랍의 **[일감 연결]** → Jira 와 GitHub 중 고르고 목록 검색식(JQL 또는 이슈 검색어)을 같이 정해요.
 - 서랍의 **[내 대화로 빠른 말 만들기]** → 내 대화에서 단추를 만들어요.
-- 서랍의 **[설정]** 이나 "작업대 설정 보여줘" → 지금 설정을 보고 바꿔요.
+- 서랍의 **[설정]** 이나 "작업대 설정 보여줘" → 지금 설정을 보고 바꿔요. 일감 칸이 비어 있으면 Jira 와 GitHub 중 무엇으로 연결할지, 목록 검색식(JQL 또는 이슈 검색어)도 같이 정해요.
 
 말로 이렇게 해도 돼요: "작업대 일감을 GitHub 이슈 `is:open assignee:@me` 로 바꿔줘", "빠른 말에 '커밋' 단추 넣어줘", "release 가지도 push 전에 물어보게 해줘".
 
