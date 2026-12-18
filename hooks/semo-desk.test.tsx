@@ -3,8 +3,8 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
 import {
-  boardTone, DEFAULT_CONFIG, dueLabel, isOffPath, normalizeConfig, parseBoard, parseGitHub, parseJira, parseStats,
-  plainDesc, pushConcerns, resetLabel, short, sortByDue, splitTag,
+  addUsage, boardTone, DEFAULT_CONFIG, dueLabel, fmtTokens, isOffPath, modelLabel, normalizeConfig, parseBoard, parseGitHub,
+  parseJira, parseStats, plainDesc, pushConcerns, resetLabel, short, sortByDue, splitTag,
 } from './register'
 
 const KST = 9 * 3_600_000
@@ -333,4 +333,66 @@ test('설정 도구: 저장하면 서랍 설정이 바뀌고, 틀린 칸은 까�
   const got = await $.tool.call({ tool: 'mcp__semo-desk__desk_config_get' } as never)
   expect(typeof (got as { result?: unknown }).result).toBe('string')
   expect(JSON.stringify(got)).toMatch(/다음 해줘/)
+})
+
+test('토큰 합계: 모델별·본 대화/하위 에이전트로 더하고, 세션이 바뀌면 처음부터', async () => {
+  const u = (model: string, input: number, output: number) => ({ model, input_tokens: input, output_tokens: output, cache_read_input_tokens: 100, cache_creation_input_tokens: 10 })
+  let t = addUsage(null, 's1', 5, u('claude-opus-5-5', 3, 40), false)
+  t = addUsage(t, 's1', 6, u('claude-opus-5-5', 2, 60), false)
+  t = addUsage(t, 's1', 7, u('claude-haiku-5-5', 1, 5), true)
+  expect(t.since).toBe(5)
+  expect(t.models.map(m => [m.model, m.requests, m.input, m.output, m.cacheRead, m.cacheWrite])).toEqual([
+    ['claude-opus-5-5', 2, 5, 100, 200, 20],
+    ['claude-haiku-5-5', 1, 1, 5, 100, 10],
+  ])
+  expect(t.main.requests).toBe(2)
+  expect(t.sub).toEqual({ requests: 1, input: 1, output: 5, cacheRead: 100, cacheWrite: 10 })
+  const fresh = addUsage(t, 's2', 9, u('claude-opus-5-5', 1, 1), false)
+  expect(fresh.since).toBe(9)
+  expect(fresh.models.length).toBe(1)
+  expect(fresh.sub.requests).toBe(0)
+})
+
+test('토큰 글: 만·억 단위와 모델 짧은 이름', async () => {
+  expect(fmtTokens(9876)).toBe('9,876')
+  expect(fmtTokens(12_345)).toBe('1.2만')
+  expect(fmtTokens(1_000_000)).toBe('100만')
+  expect(fmtTokens(345_000_000)).toBe('3.5억')
+  expect(modelLabel('claude-opus-5-5')).toBe('Opus 5.5')
+  expect(modelLabel('claude-sonnet-4-5-20250929')).toBe('Sonnet 4.5')
+  expect(modelLabel('claude-opus-4-20250514')).toBe('Opus 4')
+  expect(modelLabel('gpt-x')).toBe('gpt-x')
+})
+
+test('서랍: 토큰 칸 — 대화창 막대·모델별 표·하위 에이전트 몫·예상 비용', async ($, on) => {
+  const tally = {
+    sessionId: 's1', since: 1_000,
+    models: [{ model: 'claude-opus-5-5', requests: 3, input: 1_200, output: 45_000, cacheRead: 2_000_000, cacheWrite: 80_000 }],
+    main: { requests: 2, input: 1_000, output: 40_000, cacheRead: 1_500_000, cacheWrite: 60_000 },
+    sub: { requests: 1, input: 200, output: 5_000, cacheRead: 500_000, cacheWrite: 20_000 },
+  }
+  const view = {
+    tokens: 123_000, window: 1_000_000, percent: 12,
+    categories: [{ name: '대화 내용', tokens: 90_000 }, { name: '기본 도구', tokens: 15_000 }],
+    costUsd: 1.234, hasUnknownPrice: false, cacheExpiresAt: 61_000 + 4 * 60_000, readAt: 1_000,
+  }
+  fakeState(on, { config: ['config-1', DEFAULT_CONFIG], tally: ['tally-1', tally], tokenView: ['tview-1', view], bandOpen: ['open-2', true], drawerTab: ['dtab-1', 't'] })
+  on('clock.now', () => ({ value: 61_000 }))
+  on('session.id', () => ({ value: 's1' }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1_000_000 }, rateLimits: [] } }))
+  let filled = ''
+  on('prompt.fill', (_, e) => {
+    filled = (e as { text: string }).text
+    return { isFilled: true }
+  })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ key: 'sec-t' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'Opus 5.5' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: '4.5만' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /대화 내용 9만/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /하위 에이전트 몫: 출력 5,000/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /예상 비용 \$1\.23.*캐시 4분 남음/ })).toBeTruthy()
+  await ui.press({ key: 'ask-tok-compact' })
+  expect(filled).toBe('/compact')
+  await ui.unmount()
 })
